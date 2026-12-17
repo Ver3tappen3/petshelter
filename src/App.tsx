@@ -1,4 +1,3 @@
-
 import { useEffect, useMemo, useState } from 'react';
 import {
   Heart,
@@ -24,7 +23,8 @@ import {
   createApplication,
   markAdopted,
   rejectApplication,
-  validateApplication
+  validateApplication,
+  markExpiredApplications
 } from './utils/adoption';
 
 import {
@@ -34,15 +34,23 @@ import {
   saveState
 } from './utils/storage';
 
-type Page = 'catalog' | 'mine' | 'admin' | 'favorites' | 'statistics';
+type Page =
+  | 'catalog'
+  | 'mine'
+  | 'admin'
+  | 'favorites'
+  | 'statistics';
+
 type AgeFilter = 'all' | 'baby' | 'adult' | 'senior';
 
 const FAVORITES_KEY = 'petshelter-favorites';
 
 export default function App() {
   const [animals, setAnimals] = useState<Animal[]>(loadAnimals);
-  const [applications, setApplications] = useState<AdoptionApplication[]>(loadApplications);
-  const [profile, setProfile] = useState<VisitorProfile>(loadProfile);
+  const [applications, setApplications] =
+    useState<AdoptionApplication[]>(loadApplications);
+  const [profile, setProfile] =
+    useState<VisitorProfile>(loadProfile);
 
   const [page, setPage] = useState<Page>('catalog');
   const [staffMode, setStaffMode] = useState(false);
@@ -64,18 +72,42 @@ export default function App() {
     }
   });
 
+  // Сохранение данных
   useEffect(() => {
     saveState(animals, applications, profile);
   }, [animals, applications, profile]);
 
+  // Сохранение избранного
   useEffect(() => {
-    localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites));
+    localStorage.setItem(
+      FAVORITES_KEY,
+      JSON.stringify(favorites)
+    );
   }, [favorites]);
 
+  // Автоматическая проверка просроченных заявок
+  useEffect(() => {
+    const checkExpired = () => {
+      setApplications(current =>
+        markExpiredApplications(current)
+      );
+    };
+
+    checkExpired();
+
+    const timer = window.setInterval(checkExpired, 60_000);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Уведомления
   useEffect(() => {
     if (!toast) return;
 
-    const timer = window.setTimeout(() => setToast(''), 3200);
+    const timer = window.setTimeout(
+      () => setToast(''),
+      3200
+    );
 
     return () => window.clearTimeout(timer);
   }, [toast]);
@@ -96,11 +128,17 @@ export default function App() {
     );
   };
 
+  // Фильтрация животных
   const visibleAnimals = useMemo(() => {
     return animals.filter(animal => {
-      const kindOk = kind === 'Все' || animal.kind === kind;
-      const ageOk = age === 'all' || ageGroup(animal.age) === age;
-      const searchOk = animal.name.toLowerCase().includes(search.toLowerCase());
+      const kindOk =
+        kind === 'Все' || animal.kind === kind;
+
+      const ageOk =
+        age === 'all' || ageGroup(animal.age) === age;
+
+      const searchOk =
+        animal.name.toLowerCase().includes(search.toLowerCase());
 
       return kindOk && ageOk && searchOk;
     });
@@ -110,7 +148,11 @@ export default function App() {
     favorites.includes(animal.id)
   );
 
-  const submitApplication = (animal: Animal, form: HTMLFormElement) => {
+  // Отправка заявки
+  const submitApplication = (
+    animal: Animal,
+    form: HTMLFormElement
+  ) => {
     const data = new FormData(form);
 
     const input = {
@@ -118,10 +160,13 @@ export default function App() {
       fullName: String(data.get('fullName') || ''),
       phone: String(data.get('phone') || ''),
       reason: String(data.get('reason') || ''),
-      hadExperience: data.get('experience') === 'yes'
+      hasOtherAnimals: data.get('hasOtherAnimals') === 'yes'
     };
 
-    const error = validateApplication(input);
+    const error = validateApplication(
+      input,
+      applications
+    );
 
     if (error) {
       setToast(error);
@@ -130,7 +175,11 @@ export default function App() {
 
     const application = createApplication(input);
 
-    setApplications(current => [...current, application]);
+    setApplications(current => [
+      ...current,
+      application
+    ]);
+
     setProfile({
       fullName: input.fullName,
       phone: input.phone
@@ -140,7 +189,11 @@ export default function App() {
     setToast('Заявка успешно отправлена!');
   };
 
-  const runStaffAction = (action: () => void, success: string) => {
+  // Обработка действий сотрудника
+  const runStaffAction = (
+    action: () => void,
+    success: string
+  ) => {
     try {
       action();
       setToast(success);
@@ -155,7 +208,11 @@ export default function App() {
 
   const handleApprove = (id: string) => {
     runStaffAction(() => {
-      const result = approveApplication(applications, animals, id);
+      const result = approveApplication(
+        applications,
+        animals,
+        id
+      );
 
       setApplications(result.applications);
       setAnimals(result.animals);
@@ -164,7 +221,11 @@ export default function App() {
 
   const handleCancel = (id: string) => {
     runStaffAction(() => {
-      const result = cancelApproval(applications, animals, id);
+      const result = cancelApproval(
+        applications,
+        animals,
+        id
+      );
 
       setApplications(result.applications);
       setAnimals(result.animals);
@@ -173,19 +234,36 @@ export default function App() {
 
   const handleAdopted = (id: string) => {
     runStaffAction(() => {
-      setAnimals(current => markAdopted(current, id));
+      setAnimals(current =>
+        markAdopted(current, id)
+      );
     }, 'Животное отмечено как пристроенное.');
   };
 
   const handleReject = (id: string) => {
-    setApplications(current => rejectApplication(current, id));
+    setApplications(current =>
+      rejectApplication(current, id)
+    );
+
     setToast('Заявка отклонена.');
   };
 
+  // Заявки текущего пользователя
   const mine = applications.filter(
     app => app.phone === profile.phone && profile.phone
   );
 
+  const activeApplications = applications.filter(
+    app =>
+      app.phone === profile.phone &&
+      profile.phone &&
+      (
+        app.status === 'На рассмотрении' ||
+        app.status === 'Одобрена'
+      )
+  );
+
+  // Статистика
   const shelterStats = {
     totalAnimals: animals.length,
 
@@ -213,6 +291,10 @@ export default function App() {
 
     rejectedApplications: applications.filter(
       app => app.status === 'Отклонена'
+    ).length,
+
+    expiredApplications: applications.filter(
+      app => app.status === 'Просрочена'
     ).length
   };
 
@@ -560,13 +642,13 @@ export default function App() {
 
                     <fieldset>
                       <legend>
-                        Был ли у вас опыт содержания животных?
+                        Есть ли у вас другие животные?
                       </legend>
 
                       <label className="radio-label">
                         <input
                           type="radio"
-                          name="experience"
+                          name="hasOtherAnimals"
                           value="yes"
                           required
                         />
@@ -576,7 +658,7 @@ export default function App() {
                       <label className="radio-label">
                         <input
                           type="radio"
-                          name="experience"
+                          name="hasOtherAnimals"
                           value="no"
                           required
                         />
@@ -590,6 +672,10 @@ export default function App() {
                     >
                       Отправить заявку <span>↗</span>
                     </button>
+
+                    <p className="muted">
+                      Можно иметь не более двух активных заявок одновременно.
+                    </p>
                   </form>
                 ) : (
                   <p className="notice">
@@ -609,6 +695,12 @@ export default function App() {
             </span>
 
             <h2>Мои заявки</h2>
+
+            {profile.phone && (
+              <p className="muted">
+                Активных заявок: {activeApplications.length} из 2.
+              </p>
+            )}
 
             {!profile.phone && (
               <div className="empty-state">
@@ -652,6 +744,11 @@ export default function App() {
               </div>
 
               <div>
+                <b>{shelterStats.expiredApplications}</b>
+                <span>Просрочены</span>
+              </div>
+
+              <div>
                 <b>{shelterStats.availableAnimals}</b>
                 <span>Ищут дом</span>
               </div>
@@ -689,7 +786,12 @@ export default function App() {
                     </p>
 
                     <p className="muted">
-                      Опыт содержания: {app.hadExperience ? 'Да' : 'Нет'}
+                      Другие животные: {app.hasOtherAnimals ? 'Да' : 'Нет'}
+                    </p>
+
+                    <p className="muted">
+                      Дата подачи: {' '}
+                      {new Date(app.createdAt).toLocaleDateString('ru-RU')}
                     </p>
 
                     <div className="admin-actions">
@@ -729,6 +831,12 @@ export default function App() {
                             </button>
                           )}
                         </>
+                      )}
+
+                      {app.status === 'Просрочена' && (
+                        <span className="muted">
+                          Срок рассмотрения истёк.
+                        </span>
                       )}
                     </div>
                   </article>
@@ -806,6 +914,12 @@ export default function App() {
                 value={shelterStats.rejectedApplications}
                 description="Отклонённые обращения"
               />
+
+              <StatCard
+                title="Просрочено"
+                value={shelterStats.expiredApplications}
+                description="Не рассмотрены за 3 дня"
+              />
             </div>
 
             <div className="stats-summary">
@@ -819,6 +933,10 @@ export default function App() {
               <p>
                 Всего поступило {shelterStats.totalApplications} заявок,
                 из них одобрено {shelterStats.approvedApplications}.
+              </p>
+
+              <p>
+                Просроченных заявок: {shelterStats.expiredApplications}.
               </p>
 
               <p>
@@ -1047,7 +1165,9 @@ function Status({
       ? 'approved'
       : status === 'Отклонена'
         ? 'rejected'
-        : 'pending';
+        : status === 'Просрочена'
+          ? 'expired'
+          : 'pending';
 
   return (
     <span className={`status-pill ${cls}`}>
